@@ -1,0 +1,468 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
+import { Slider } from "@/components/ui/slider";
+import { toast } from "sonner";
+import {
+  MessageSquareHeart,
+  ShieldAlert,
+  Sparkles,
+  HeartHandshake,
+  Users,
+  Hash,
+  Send,
+  Trash2,
+  Flag,
+  Download,
+  Upload,
+  LockKeyhole,
+  Coffee,
+  BookOpen,
+  Smile,
+  Heart,
+  HandHeart,
+  Bot,
+  LineChart,
+  Settings,
+} from "lucide-react";
+
+// ------------------
+// Togethera – Anonymous Emotional Support (MVP Web App)
+// Built as a single-file React component using Tailwind + shadcn/ui + Framer Motion
+// Features:
+// - Anonymous rooms (Anxiety, Gratitude, Vent, Wins)
+// - Local AI moderation (client-side) for toxic words & tone scoring (demo only)
+// - Per-room feed, reactions (Hug/Heart), report & delete own posts
+// - Private mood journal with streak + sentiment trend (local only)
+// - Safety resources popover & E2E intent note (demo)
+// - LocalStorage persistence
+// IMPORTANT: Demo only. Not medical advice. Do not use for emergencies.
+// ------------------
+
+// Simple profanity & toxicity list (expand as needed). Real app should use server-side ML moderation.
+const BANNED = [
+  "fuck","fucking","fucker","bitch","asshole","bastard","cunt","dick","slut","porn","rape",
+  "suicide","kill yourself","kys","nigger","retard","fag","queer","terrorist","Hitler","hate you",
+];
+
+// Soft-negative lexicon for tone scoring (very naive heuristic)
+const NEGATIVE_HINTS = [
+  "hate","kill","die","worthless","useless","pathetic","idiot","stupid","ugly","disgusting",
+  "anxious","panic","alone","lonely","broken","cry","fail","failure","hurt","pain","sad",
+];
+
+const ROOMS = [
+  { id: "anxiety", name: "Anxiety Support", icon: <ShieldAlert className="w-4 h-4" /> },
+  { id: "gratitude", name: "Daily Gratitude", icon: <Sparkles className="w-4 h-4" /> },
+  { id: "vent", name: "Venting Zone", icon: <MessageSquareHeart className="w-4 h-4" /> },
+  { id: "wins", name: "Small Wins", icon: <HeartHandshake className="w-4 h-4" /> },
+];
+
+const defaultSettings = {
+  strictMode: true, // block on any banned word
+  minChars: 5,
+  maxChars: 500,
+  toneThreshold: 0.75, // 0..1; higher means stricter
+};
+
+function uid() { return Math.random().toString(36).slice(2); }
+
+function useLocalStorage(key, initial) {
+  const [state, setState] = useState(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : (typeof initial === "function" ? initial() : initial);
+    } catch {
+      return typeof initial === "function" ? initial() : initial;
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(state)); } catch {}
+  }, [key, state]);
+  return [state, setState];
+}
+
+function analyzeText(text, settings = defaultSettings) {
+  const lower = text.toLowerCase();
+  const hits = BANNED.filter(w => lower.includes(w));
+  // Tone score: proportion of negative hints present (cap at 1)
+  const negCount = NEGATIVE_HINTS.reduce((acc, w) => acc + (lower.includes(w) ? 1 : 0), 0);
+  const tone = Math.min(1, negCount / 6);
+  const lengthOk = text.trim().length >= settings.minChars && text.length <= settings.maxChars;
+  const block = (settings.strictMode && hits.length > 0) || tone >= settings.toneThreshold;
+  return { hits, tone, lengthOk, block };
+}
+
+function Chip({ children }) {
+  return <span className="px-2 py-0.5 rounded-full text-xs bg-muted/60 border border-border">{children}</span>;
+}
+
+function SectionHeader({ icon, title, subtitle }) {
+  return (
+    <div className="mb-4">
+      <div className="flex items-center gap-2">
+        {icon}
+        <h2 className="text-xl font-semibold">{title}</h2>
+      </div>
+      {subtitle && <p className="text-sm text-muted-foreground mt-1">{subtitle}</p>}
+    </div>
+  );
+}
+
+export default function TogetheraApp() {
+  const [room, setRoom] = useLocalStorage("togethera:room", ROOMS[0].id);
+  const [posts, setPosts] = useLocalStorage("togethera:posts", []);
+  const [text, setText] = useState("");
+  const [settings, setSettings] = useLocalStorage("togethera:settings", defaultSettings);
+  const [journal, setJournal] = useLocalStorage("togethera:journal", []);
+  const [journalText, setJournalText] = useState("");
+  const [consent, setConsent] = useLocalStorage("togethera:consent", false);
+  const textareaRef = useRef(null);
+
+  const roomPosts = useMemo(() => posts.filter(p => p.room === room).sort((a,b)=>b.created-a.created), [posts, room]);
+
+  const analysis = useMemo(() => analyzeText(text, settings), [text, settings]);
+
+  function createPost() {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (!analysis.lengthOk) {
+      toast("Please write between "+settings.minChars+" and "+settings.maxChars+" characters.");
+      return;
+    }
+    if (analysis.block) {
+      toast.error("Our AI flagged your message. Please rephrase to keep the space safe.");
+      return;
+    }
+    const newPost = {
+      id: uid(),
+      room,
+      text: trimmed,
+      created: Date.now(),
+      hugs: 0,
+      hearts: 0,
+      reported: false,
+      mine: true,
+    };
+    setPosts(p => [newPost, ...p]);
+    setText("");
+    textareaRef.current?.focus();
+    toast.success("Shared anonymously ✨");
+  }
+
+  function react(postId, kind) {
+    setPosts((arr) => arr.map(p => p.id === postId ? { ...p, [kind]: (p[kind]||0)+1 } : p));
+  }
+
+  function report(postId) {
+    setPosts((arr) => arr.map(p => p.id === postId ? { ...p, reported: true } : p));
+    toast("Thanks for keeping the space safe. Mods will review.");
+  }
+
+  function remove(postId) {
+    setPosts((arr) => arr.filter(p => p.id !== postId));
+  }
+
+  function addJournal() {
+    const t = journalText.trim();
+    if (!t) return;
+    const score = analyzeText(t, { ...settings, strictMode: false }).tone;
+    setJournal(j => [{ id: uid(), text: t, created: Date.now(), score }, ...j]);
+    setJournalText("");
+    toast.success("Saved to your private journal");
+  }
+
+  // Sentiment trend (simple moving average)
+  const avgSentiment = useMemo(() => {
+    if (!journal.length) return 0;
+    return journal.reduce((a, b) => a + b.score, 0) / journal.length;
+  }, [journal]);
+
+  // Export & Import (JSON)
+  function exportData() {
+    const payload = { room, posts, journal, settings, v: 1 };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = `togethera_export_${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function importData(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const obj = JSON.parse(reader.result);
+        if (!obj || typeof obj !== "object") throw new Error("Invalid file");
+        if (obj.posts) setPosts(obj.posts);
+        if (obj.journal) setJournal(obj.journal);
+        if (obj.settings) setSettings(obj.settings);
+        toast.success("Import complete");
+      } catch (e) {
+        toast.error("Import failed");
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  const selectedRoom = ROOMS.find(r => r.id === room);
+
+  return (
+    <div className="min-h-screen w-full bg-gradient-to-b from-background to-muted/40 text-foreground">
+      <div className="max-w-5xl mx-auto p-4 md:p-8">
+        {/* Header */}
+        <div className="flex items-start md:items-center justify-between gap-4 mb-6">
+          <div className="flex items-center gap-3">
+            <motion.div initial={{ rotate:-8, scale:0.9 }} animate={{ rotate:0, scale:1 }} className="p-2 rounded-2xl bg-primary/10">
+              <Users className="w-6 h-6" />
+            </motion.div>
+            <div>
+              <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Togethera</h1>
+              <p className="text-sm text-muted-foreground">Anonymous support. Positive by design.</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Badge variant="secondary" className="hidden md:inline-flex"><LockKeyhole className="w-3 h-3 mr-1"/>No PII • Local-only demo</Badge>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm"><Settings className="w-4 h-4 mr-2"/>Settings</Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-80 p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="font-medium">Strict Moderation</p>
+                    <p className="text-xs text-muted-foreground">Blocks posts with banned words</p>
+                  </div>
+                  <Switch checked={settings.strictMode} onCheckedChange={(v)=>setSettings(s=>({...s, strictMode:v}))} />
+                </div>
+                <div>
+                  <p className="font-medium">Tone Strictness</p>
+                  <Slider value={[Math.round(settings.toneThreshold*100)]} onValueChange={(v)=>setSettings(s=>({...s, toneThreshold:v[0]/100}))} />
+                  <p className="text-xs text-muted-foreground mt-1">Higher = more likely to block negative tone</p>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1">Min chars</p>
+                    <Input type="number" value={settings.minChars} onChange={e=>setSettings(s=>({...s, minChars: Number(e.target.value||5)}))}/>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1">Max chars</p>
+                    <Input type="number" value={settings.maxChars} onChange={e=>setSettings(s=>({...s, maxChars: Number(e.target.value||500)}))}/>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between">
+                  <Button variant="outline" size="sm" onClick={exportData}><Download className="w-4 h-4 mr-2"/>Export</Button>
+                  <label className="cursor-pointer text-sm inline-flex items-center gap-2">
+                    <Upload className="w-4 h-4"/>
+                    Import
+                    <input type="file" accept=".json" className="hidden" onChange={(e)=>e.target.files?.[0] && importData(e.target.files[0])}/>
+                  </label>
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+
+        {/* Consent banner */}
+        {!consent && (
+          <Card className="mb-6 border-2">
+            <CardContent className="p-4 flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 mt-0.5"/>
+              <div className="text-sm">
+                <p className="font-medium">Safety & Disclaimer</p>
+                <p className="text-muted-foreground">This demo is not therapy and not for emergencies. If you are in crisis, contact local emergency services or a helpline immediately.</p>
+                <div className="mt-3 flex items-center gap-2">
+                  <Button size="sm" onClick={()=>setConsent(true)}>I Understand</Button>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button size="sm" variant="outline"><BookOpen className="w-4 h-4 mr-1"/>Resources</Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-80 text-sm">
+                      <p className="font-medium mb-2">Immediate Help</p>
+                      <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
+                        <li>India: AASRA 24x7: +91-22-27546669</li>
+                        <li>US: 988 Suicide & Crisis Lifeline</li>
+                        <li>UK & EU: Call local emergency services</li>
+                      </ul>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Main Layout */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {/* Left – Rooms & Journal */}
+          <div className="md:col-span-1 space-y-6">
+            <Card>
+              <CardContent className="p-4">
+                <SectionHeader icon={<Hash className="w-4 h-4"/>} title="Rooms" subtitle="Pick a safe space that fits your need" />
+                <div className="grid grid-cols-2 gap-2">
+                  {ROOMS.map(r => (
+                    <Button key={r.id} variant={r.id===room?"default":"outline"} className="justify-start" onClick={()=>setRoom(r.id)}>
+                      <span className="mr-2">{r.icon}</span>{r.name}
+                    </Button>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4">
+                <SectionHeader icon={<Smile className="w-4 h-4"/>} title="Mood Journal" subtitle="Private to your device" />
+                <Textarea placeholder="How are you feeling today?" value={journalText} onChange={e=>setJournalText(e.target.value)} className="mb-2"/>
+                <div className="flex items-center justify-between">
+                  <Button onClick={addJournal}><Bot className="w-4 h-4 mr-2"/>Save Entry</Button>
+                  <div className="text-right">
+                    <p className="text-xs text-muted-foreground">Avg negativity (0 good → 1 bad)</p>
+                    <p className="font-semibold">{avgSentiment.toFixed(2)}</p>
+                  </div>
+                </div>
+                <div className="mt-3 space-y-2 max-h-48 overflow-auto pr-1">
+                  {journal.map(j => (
+                    <div key={j.id} className="text-sm p-2 rounded-xl bg-muted">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-muted-foreground">{new Date(j.created).toLocaleString()}</span>
+                        <Chip>score {j.score.toFixed(2)}</Chip>
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap">{j.text}</p>
+                    </div>
+                  ))}
+                  {journal.length===0 && <p className="text-xs text-muted-foreground">No entries yet.</p>}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Right – Composer & Feed */}
+          <div className="md:col-span-2 space-y-6">
+            <Card className="border-2">
+              <CardContent className="p-4">
+                <SectionHeader icon={<MessageSquareHeart className="w-4 h-4"/>} title={`Post to: ${selectedRoom?.name}`} subtitle="Share feelings anonymously. Our AI helps keep things kind." />
+                <Textarea ref={textareaRef} value={text} onChange={e=>setText(e.target.value)} placeholder="What's on your mind?" className="mb-2" maxLength={settings.maxChars} />
+                <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
+                  <div className="flex items-center gap-2">
+                    <Chip>{text.length}/{settings.maxChars}</Chip>
+                    {analysis.hits.length>0 && <Chip>flagged: {analysis.hits.length}</Chip>}
+                    <Chip>tone {analysis.tone.toFixed(2)}</Chip>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Chip>Anon</Chip>
+                    <Chip>{selectedRoom?.name}</Chip>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button onClick={createPost} disabled={analysis.block || !analysis.lengthOk}><Send className="w-4 h-4 mr-2"/>Share</Button>
+                  {analysis.block && (
+                    <span className="text-xs text-destructive">Please rephrase—remove flagged words or soften the tone.</span>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-0">
+                <Tabs defaultValue="feed">
+                  <TabsList className="m-3">
+                    <TabsTrigger value="feed">Community Feed</TabsTrigger>
+                    <TabsTrigger value="about">About Safety</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="feed" className="p-4 pt-0">
+                    <div className="space-y-3">
+                      <AnimatePresence>
+                        {roomPosts.map(p => (
+                          <motion.div key={p.id} initial={{ opacity:0, y:8 }} animate={{ opacity:1, y:0 }} exit={{ opacity:0, y:-8 }}>
+                            <div className={`rounded-2xl border p-3 ${p.reported?"opacity-60" : ""}`}>
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                                  <Chip>Anon</Chip>
+                                  <span>• {new Date(p.created).toLocaleString()}</span>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                  <Button variant="ghost" size="icon" onClick={()=>react(p.id, "hugs")} title="Send a hug"><HandHeart className="w-4 h-4"/></Button>
+                                  <Button variant="ghost" size="icon" onClick={()=>react(p.id, "hearts")} title="Send a heart"><Heart className="w-4 h-4"/></Button>
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <Button variant="ghost" size="icon"><Settings className="w-4 h-4"/></Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end">
+                                      {!p.mine && <DropdownMenuItem onClick={()=>report(p.id)}><Flag className="w-4 h-4 mr-2"/>Report</DropdownMenuItem>}
+                                      {p.mine && <DropdownMenuItem onClick={()=>remove(p.id)} className="text-destructive"><Trash2 className="w-4 h-4 mr-2"/>Delete</DropdownMenuItem>}
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </div>
+                              </div>
+                              <p className="mt-2 whitespace-pre-wrap leading-relaxed">{p.text}</p>
+                              <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
+                                <span>🤗 {p.hugs}</span>
+                                <span>❤️ {p.hearts}</span>
+                                {p.reported && <span className="text-amber-600">Flagged for review</span>}
+                              </div>
+                            </div>
+                          </motion.div>
+                        ))}
+                      </AnimatePresence>
+                      {roomPosts.length===0 && (
+                        <div className="text-sm text-muted-foreground p-6 text-center">
+                          No posts yet in <span className="font-medium">{selectedRoom?.name}</span>. Be the first to share something kind 💬
+                        </div>
+                      )}
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="about" className="p-4 pt-0">
+                    <div className="prose prose-sm dark:prose-invert max-w-none">
+                      <h3>How We Keep it Safe</h3>
+                      <ul>
+                        <li><strong>Anonymous by default</strong> – no usernames or profiles in this demo.</li>
+                        <li><strong>AI pre-check</strong> – toxic words & severe negativity are blocked before posting.</li>
+                        <li><strong>Community tools</strong> – report harmful content; quick moderation actions.</li>
+                        <li><strong>Privacy-first</strong> – this demo stores data only in your browser (LocalStorage).</li>
+                      </ul>
+                      <h4>Planned for Production</h4>
+                      <ul>
+                        <li>E2E encryption, zero-PII accounts, and federated moderation.</li>
+                        <li>Multilingual toxicity models & image moderation.</li>
+                        <li>Crisis escalation flows in partnership with NGOs.</li>
+                      </ul>
+                      <p className="text-xs text-muted-foreground">Disclaimer: This is not a substitute for professional help. If you are in danger, call local emergency services.</p>
+                    </div>
+                  </TabsContent>
+                </Tabs>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="p-4">
+                <SectionHeader icon={<LineChart className="w-4 h-4"/>} title="Your Well-being Trend (Demo)" subtitle="Derived from your private journal sentiment" />
+                <div className="w-full h-24 rounded-xl bg-gradient-to-r from-muted to-muted-foreground/10 flex items-end gap-1 p-2 overflow-hidden">
+                  {journal.slice(0,40).reverse().map((j, idx) => (
+                    <div key={j.id} className="flex-1 bg-primary/60 rounded-t" style={{ height: `${(1-j.score)*100}%` }} title={`Entry ${journal.length-idx}: ${(1-j.score).toFixed(2)}`}></div>
+                  ))}
+                  {journal.length===0 && <p className="text-xs text-muted-foreground">Add journal entries to see your trend.</p>}
+                </div>
+              </CardContent>
+            </Card>
+
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="mt-8 text-center text-xs text-muted-foreground">
+          <p>© {new Date().getFullYear()} Togethera · Built for demo by Piyush Dahiya. Not medical advice.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
