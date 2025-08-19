@@ -1,3 +1,31 @@
+
+#How to run it
+#Create a fresh React/Next.js project (or drop it into any React app).
+#Ensure Tailwind + shadcn/ui + framer-motion + lucide-react + sonner are installed.
+#Replace the app’s main page/component with the file in the canvas and run npm run dev.
+#If you want, I can:
+#add a lightweight Node/Express backend (auth-less, no PII) with server-side moderation,
+#wire a real toxicity model (OpenAI or open-source),
+#persist posts in a DB (e.g., Supabase/Firebase),
+#package an Android/iOS build via React Native/Expo with the same UX.
+
+
+#It is a sample model
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Card, CardContent } from "@/components/ui/card";
